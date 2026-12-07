@@ -31,7 +31,7 @@ preserve existing HomeKit identities and device behavior over broad rewrites.
 
 ## Environment and commands
 
-Use Node.js 22 or 24; `.nvmrc` selects Node.js 22 by default.
+Use Node.js 22, 24 or 26; `.nvmrc` selects Node.js 22 by default.
 
 ```sh
 nvm use                 # or select Node 22 with another version manager
@@ -68,6 +68,10 @@ to real hardware.
   degrees Celsius by the read helpers.
 - The pause register controls both ventilation and hot-water state. Review both
   HomeKit services when changing pause or operating-mode behavior.
+- Registers first read in 2.0 (inlet-fan output, system working mode, filter
+  counters) are optional: a rejected or out-of-range read yields `null` with a
+  fallback, never a failed poll. Read any newly added register the same way,
+  because 1.0.x installations never exercised it on their hardware.
 - Week-schedule support reads controller state and must never write schedule
   values into user registers. Only explicit HomeKit actions may write room
   temperature, hot-water temperature, or fan speed to the unit. Do not exercise

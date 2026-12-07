@@ -62,11 +62,17 @@ export class NilanHomebridgePlatform implements DynamicPlatformPlugin {
     }
 
     const configuredHosts = new Set<string>();
+    // Hosts of incomplete entries: their cached accessories stay registered so a configuration mistake does not
+    // discard HomeKit rooms, scenes, and automations.
+    const retainedHosts = new Set<string>();
     for (const device of devices) {
       const host = device.host;
       const name = device.name;
       if (!host || !name) {
         this.log.warn('Encountered a device without required attributes (name / host). Skipping it.');
+        if (host) {
+          retainedHosts.add(host);
+        }
         continue;
       }
       if (configuredHosts.has(host)) {
@@ -117,7 +123,8 @@ export class NilanHomebridgePlatform implements DynamicPlatformPlugin {
     // Remove existing accessories that were removed from the configuration.
     for (let index = this.accessories.length - 1; index >= 0; index--) {
       const existingAccessory = this.accessories[index];
-      if (!configuredHosts.has(existingAccessory.context.device?.host)) {
+      const cachedHost = existingAccessory.context.device?.host;
+      if (!configuredHosts.has(cachedHost) && !retainedHosts.has(cachedHost)) {
         this.accessoryHandlers.get(existingAccessory.UUID)?.shutdown();
         this.accessoryHandlers.delete(existingAccessory.UUID);
         this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [existingAccessory]);

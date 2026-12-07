@@ -1,6 +1,9 @@
+import { readdirSync } from 'node:fs';
+import { URL } from 'node:url';
+
 import { describe, expect, it } from 'vitest';
 
-import { verifyPackageReport } from '../scripts/verify-package.mjs';
+import { REQUIRED_FILES, verifyPackageReport } from '../scripts/verify-package.mjs';
 
 const packageJson = {
   name: 'homebridge-nilan',
@@ -13,13 +16,7 @@ function createReport(overrides = {}) {
     version: packageJson.version,
     filename: 'homebridge-nilan-2.0.0.tgz',
     size: 1024,
-    files: [
-      { path: 'LICENSE' },
-      { path: 'README.md' },
-      { path: 'config.schema.json' },
-      { path: 'dist/index.js' },
-      { path: 'package.json' },
-    ],
+    files: REQUIRED_FILES.map(path => ({ path })),
     ...overrides,
   }];
 }
@@ -38,6 +35,19 @@ describe('verifyPackageReport', () => {
     const files = createReport()[0].files.filter(file => file.path !== 'dist/index.js');
     expect(() => verifyPackageReport(createReport({ files }), packageJson))
       .toThrow('Package is missing required file: dist/index.js');
+  });
+
+  it('rejects a package missing a compiled module other than the entry point', () => {
+    const files = createReport()[0].files.filter(file => file.path !== 'dist/platform.js');
+    expect(() => verifyPackageReport(createReport({ files }), packageJson))
+      .toThrow('Package is missing required file: dist/platform.js');
+  });
+
+  it('requires a compiled module for every source file', () => {
+    const sourceModules = readdirSync(new URL('../src', import.meta.url))
+      .filter(file => file.endsWith('.ts'))
+      .map(file => `dist/${file.replace(/\.ts$/, '.js')}`);
+    expect(REQUIRED_FILES).toEqual(expect.arrayContaining(sourceModules));
   });
 
   it('rejects source and sensitive files', () => {

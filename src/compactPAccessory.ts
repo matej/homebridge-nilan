@@ -2,7 +2,7 @@ import { Service, PlatformAccessory, CharacteristicEventTypes, CharacteristicVal
 import { isDeepStrictEqual } from 'node:util';
 
 import { DateTime, OperationMode, PauseOption, SystemWorkingMode, VentilationMode, WeekScheduleRecord } from './cts700Data';
-import { CTS700Modbus } from './cts700Modbus';
+import { CTS700Modbus, describeError } from './cts700Modbus';
 import {
   CTS700TargetResolver,
   CTS700TargetResolverSnapshot,
@@ -35,7 +35,9 @@ export class CompactPPlatformAccessory {
   private resolverRestoreAttempted = false;
   private lastControllerDateTime?: DateTime;
   private lastResolverCheckpoint = 0;
-  private invalidFilterReadingsLogged = false;
+  private readonly activeWarnings = new Set<string>();
+  private connectionFailureLogged = false;
+  private pollFailureLogged = false;
 
   constructor(
     private readonly platform: NilanHomebridgePlatform,
@@ -46,10 +48,17 @@ export class CompactPPlatformAccessory {
     this.cts700Modbus = modbusFactory(
       this.accessory.context.device.host,
       () => {
+        if (this.connectionFailureLogged) {
+          this.platform.log.info('Connected to the CTS700 controller.');
+          this.connectionFailureLogged = false;
+        }
         this.setUpAfterConnection();
       },
       (error) => {
-        this.platform.log.warn('Could not connect to the CTS700 controller.', error instanceof Error ? error.message : String(error));
+        // Reconnects are retried every 10 seconds; only the first failure of an outage is worth a warning.
+        const log = this.connectionFailureLogged ? this.platform.log.debug : this.platform.log.warn;
+        log.call(this.platform.log, 'Could not connect to the CTS700 controller.', describeError(error));
+        this.connectionFailureLogged = true;
       },
     );
 
@@ -101,7 +110,7 @@ export class CompactPPlatformAccessory {
         .setCharacteristic(this.platform.Characteristic.FirmwareRevision, metadata.softwareVersion);
 
     } catch (e) {
-      this.platform.log.error('Could not obtain device metadata after connection.', e instanceof Error ? e.message : '');
+      this.platform.log.error('Could not obtain device metadata after connection.', describeError(e));
     }
   }
 
@@ -333,15 +342,18 @@ export class CompactPPlatformAccessory {
         readings.outletFilterReplacementInterval,
         c,
       );
-      if (!inletFilterUpdated || !outletFilterUpdated) {
-        if (!this.invalidFilterReadingsLogged) {
-          this.platform.log.warn('Filter counters are outside the supported time-based range; leaving filter state unchanged.');
-          this.invalidFilterReadingsLogged = true;
-        }
-      } else if (this.invalidFilterReadingsLogged) {
-        this.platform.log.info('Filter counters returned to the supported time-based range.');
-        this.invalidFilterReadingsLogged = false;
-      }
+      this.updateWarning(
+        'filters',
+        !inletFilterUpdated || !outletFilterUpdated,
+        'Filter counters are unavailable or outside the supported time-based range; leaving filter state unchanged.',
+        'Filter counters returned to the supported time-based range.',
+      );
+      this.updateWarning(
+        'fan-output',
+        readings.inletFanControl === null,
+        'Inlet fan output is unavailable; reporting the user fan-speed target instead.',
+        'Inlet fan output is available again.',
+      );
 
       const settings = await this.cts700Modbus.fetchSettings();
       this.platform.log.debug('Updating with settings:', settings);
@@ -351,8 +363,14 @@ export class CompactPPlatformAccessory {
         dhwTemperature: settings.dhwTemperatureSetPoint,
       };
 
-      const shouldReadSchedule = this.accessory.context.device.schedule !== false &&
-        settings.systemWorkingMode === SystemWorkingMode.Auto;
+      const scheduleEnabled = this.accessory.context.device.schedule !== false;
+      this.updateWarning(
+        'working-mode',
+        scheduleEnabled && settings.systemWorkingMode === null,
+        'System working mode is unavailable; reporting user temperature targets instead of the week schedule.',
+        'System working mode is available again.',
+      );
+      const shouldReadSchedule = scheduleEnabled && settings.systemWorkingMode === SystemWorkingMode.Auto;
       let displayedTargets;
       if (shouldReadSchedule) {
         // The schedule only has minute precision, so reuse the active record within the same controller minute.
@@ -426,13 +444,31 @@ export class CompactPPlatformAccessory {
       }
 
       const ventilationPaused = settings.paused === PauseOption.Ventilation || settings.paused === PauseOption.All;
-      this.ventilationFanService.updateCharacteristic(c.RotationSpeed, ventilationPaused ? 0 : readings.inletFanControl);
+      const fanSpeed = readings.inletFanControl ?? settings.fanSpeed;
+      this.ventilationFanService.updateCharacteristic(c.RotationSpeed, ventilationPaused ? 0 : fanSpeed);
       this.ventilationThermostatService.updateCharacteristic(c.TargetTemperature, displayedTargets.roomTemperature);
       this.dhwThermostatService.updateCharacteristic(c.TargetTemperature, displayedTargets.dhwTemperature);
+
+      if (this.pollFailureLogged) {
+        this.platform.log.info('Readings and settings are updating again.');
+        this.pollFailureLogged = false;
+      }
     } catch (e) {
-      this.platform.log.error('Could not update readings and settings.', e instanceof Error ? e.message : '');
+      // Polling repeats every 10 seconds; log the first failure of an outage as an error and repeats as debug.
+      const log = this.pollFailureLogged ? this.platform.log.debug : this.platform.log.error;
+      log.call(this.platform.log, 'Could not update readings and settings.', describeError(e));
+      this.pollFailureLogged = true;
     } finally {
       this.updateInProgress = false;
+    }
+  }
+
+  private updateWarning(key: string, active: boolean, warning: string, recovery: string): void {
+    if (active && !this.activeWarnings.has(key)) {
+      this.activeWarnings.add(key);
+      this.platform.log.warn(warning);
+    } else if (!active && this.activeWarnings.delete(key)) {
+      this.platform.log.info(recovery);
     }
   }
 
@@ -471,7 +507,7 @@ export class CompactPPlatformAccessory {
         return result;
       })
       .catch((error: unknown) => {
-        const callbackError = error instanceof Error ? error : new Error(String(error));
+        const callbackError = error instanceof Error ? error : new Error(describeError(error));
         this.platform.log.debug(name, 'update failed. Error:', callbackError.message);
         callback(callbackError);
         return null;
@@ -498,7 +534,8 @@ export class CompactPPlatformAccessory {
     const existing = this.accessory.context[RESOLVER_CONTEXT_KEY] as unknown;
 
     if (snapshot === undefined) {
-      if (existing !== undefined) {
+      // Keep a cached snapshot until a poll has evaluated it; shutting down before that must not discard it.
+      if (existing !== undefined && this.resolverRestoreAttempted) {
         delete this.accessory.context[RESOLVER_CONTEXT_KEY];
         this.platform.api.updatePlatformAccessories([this.accessory]);
       }

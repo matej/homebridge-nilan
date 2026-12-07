@@ -4,11 +4,20 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 const MAX_PACKAGE_SIZE = 512 * 1024;
-const REQUIRED_FILES = [
+// Every compiled module must ship: a partial build would otherwise publish a plugin that fails to load.
+// test/verifyPackage.test.mjs checks that this list covers every file in src/.
+export const REQUIRED_FILES = [
+  'CHANGELOG.md',
   'LICENSE',
   'README.md',
   'config.schema.json',
+  'dist/compactPAccessory.js',
+  'dist/cts700Data.js',
+  'dist/cts700Modbus.js',
+  'dist/cts700TargetResolver.js',
   'dist/index.js',
+  'dist/platform.js',
+  'dist/settings.js',
   'package.json',
 ];
 const FORBIDDEN_PATHS = [

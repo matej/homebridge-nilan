@@ -105,6 +105,20 @@ describe('NilanHomebridgePlatform discovery', () => {
     expect(platform.accessories).toEqual([configured]);
   });
 
+  it('keeps a cached accessory whose configuration entry lacks a name', () => {
+    const { api, log, platform } = createHarness([{ host: '192.0.2.10' }]);
+    const cached = new FakePlatformAccessory('Living room', 'uuid:192.0.2.10');
+    cached.context.device = { host: '192.0.2.10', name: 'Living room' };
+
+    platform.configureAccessory(cached as unknown as PlatformAccessory);
+    platform.discoverDevices();
+
+    expect(api.unregisterPlatformAccessories).not.toHaveBeenCalled();
+    expect(MockAccessoryHandler).not.toHaveBeenCalled();
+    expect(platform.accessories).toEqual([cached]);
+    expect(log.warn).toHaveBeenCalledOnce();
+  });
+
   it('does not register the same accessory again on repeated discovery', () => {
     const { api, platform } = createHarness([
       { name: 'Configured', host: '192.0.2.10' },

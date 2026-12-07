@@ -12,7 +12,7 @@ Thanks for helping improve Homebridge Nilan.
 
 ## Development setup
 
-Use Node.js 22 or 24. The repository's `.nvmrc` selects Node.js 22.
+Use Node.js 22, 24 or 26. The repository's `.nvmrc` selects Node.js 22.
 
 ```sh
 nvm use

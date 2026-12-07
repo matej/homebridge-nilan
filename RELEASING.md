@@ -49,4 +49,6 @@ revoke any obsolete npm automation tokens.
    the replacement release is verified.
 
 Stable GitHub Releases publish with the npm `latest` distribution tag. GitHub
-pre-releases publish with the `next` tag.
+pre-releases publish with the `next` tag. The workflow fails unless the
+pre-release setting matches the version: versions with a pre-release suffix such
+as `2.0.0-beta.3` must be GitHub pre-releases, and stable versions must not be.

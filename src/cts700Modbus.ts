@@ -13,6 +13,25 @@ import {
   WeekScheduleRecord,
 } from './cts700Data';
 
+/**
+ * Returns a readable reason for a rejected Modbus operation. modbus-serial rejects timeouts and closed ports
+ * with plain objects (for example `Timed out` or `Port Not Open`) that are not `Error` instances.
+ */
+export function describeError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  if (typeof error === 'object' && error !== null) {
+    const { message, code, errno } = error as { message?: unknown; code?: unknown; errno?: unknown };
+    for (const value of [message, code, errno]) {
+      if ((typeof value === 'string' && value.length > 0) || typeof value === 'number') {
+        return String(value);
+      }
+    }
+  }
+  return String(error);
+}
+
 export class CTS700Modbus {
 
   private client: ModbusRTU | null = null;
@@ -129,11 +148,13 @@ export class CTS700Modbus {
       outdoorTemperature: await this.readTemperatureRegister(Register.OutdoorTemperature),
       panelTemperature: await this.readTemperatureRegister(Register.PanelTemperature),
       actualHumidity: await this.readPercentageRegister(Register.ActualHumidity),
-      inletFanControl: await this.readPercentageRegister(Register.InletFanControl),
-      inletFilterReplacementInterval: await this.readFilterReplacementInterval(Register.InletFilterReplacementInterval),
-      inletFilterElapsedDays: await this.readFilterElapsedDays(Register.InletFilterElapsedDays),
-      outletFilterReplacementInterval: await this.readFilterReplacementInterval(Register.OutletFilterReplacementInterval),
-      outletFilterElapsedDays: await this.readFilterElapsedDays(Register.OutletFilterElapsedDays),
+      inletFanControl: await this.readOptional(() => this.readPercentageRegister(Register.InletFanControl)),
+      inletFilterReplacementInterval: await this.readOptional(
+        () => this.readFilterReplacementInterval(Register.InletFilterReplacementInterval)),
+      inletFilterElapsedDays: await this.readOptional(() => this.readFilterElapsedDays(Register.InletFilterElapsedDays)),
+      outletFilterReplacementInterval: await this.readOptional(
+        () => this.readFilterReplacementInterval(Register.OutletFilterReplacementInterval)),
+      outletFilterElapsedDays: await this.readOptional(() => this.readFilterElapsedDays(Register.OutletFilterElapsedDays)),
       dhwTankTopTemperature: await this.readTemperatureRegister(Register.DHWTopTankTemperature),
       currentDateTime: await this.readDateTimeRegister(Register.CurrentTime),
     };
@@ -143,7 +164,7 @@ export class CTS700Modbus {
 
   async fetchSettings(): Promise<Settings> {
     const settings: Settings = {
-      systemWorkingMode: await this.readSystemWorkingModeRegister(Register.SystemWorkingMode),
+      systemWorkingMode: await this.readOptional(() => this.readSystemWorkingModeRegister(Register.SystemWorkingMode)),
       paused: await this.readPauseRegister(Register.Pause),
       fanSpeed: await this.readPercentageRegister(Register.FanSpeed),
       roomTemperatureSetPoint: await this.readTemperatureRegister(Register.RoomTemperatureSetPoint),
@@ -165,6 +186,22 @@ export class CTS700Modbus {
       }
     }
     return this.findCurrentActiveWeekRecord(weekSchedule, dateTime);
+  }
+
+  /**
+   * Reads a register that 1.0.x never used. Some units or firmware may reject it or report an unexpected
+   * value, so that yields null instead of failing the whole poll. Network failures disconnect the client
+   * and are still rethrown.
+   */
+  private async readOptional<T>(read: () => Promise<T | null>): Promise<T | null> {
+    try {
+      return await read();
+    } catch (error) {
+      if (this.client === null) {
+        throw error;
+      }
+      return null;
+    }
   }
 
   private async readTemperatureRegister(register: Register): Promise<number> {
