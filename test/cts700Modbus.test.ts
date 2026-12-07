@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { OperationMode, PauseOption, Register, SystemWorkingMode, VentilationMode } from '../src/cts700Data';
-import { CTS700Modbus } from '../src/cts700Modbus';
+import { CTS700Modbus, describeError } from '../src/cts700Modbus';
 
 const { MockModbusRTU, client } = vi.hoisted(() => {
   const client = {
@@ -53,6 +53,11 @@ function scheduleResult(records: Array<{
     buffer.writeUInt16BE(record.fanSpeed, offset + 8);
   });
   return { data: new Array(70).fill(0), buffer };
+}
+
+// modbus-serial rejects timeouts, closed ports, and exception responses with plain objects, not Error instances.
+function modbusSerialError(name: string, message: string, extra: Record<string, unknown> = {}) {
+  return { name, message, ...extra };
 }
 
 async function createModbus() {
@@ -211,6 +216,79 @@ describe('CTS700Modbus reads', () => {
       inletFilterElapsedDays: 59,
       outletFilterReplacementInterval: 90,
       outletFilterElapsedDays: null,
+    });
+  });
+
+  it('reports rejected or out-of-range registers first read in 2.0 as unavailable', async () => {
+    const modbus = await createModbus();
+    const illegalAddress = modbusSerialError('Error', 'Modbus exception 2: Illegal data address', { modbusCode: 2 });
+    client.readHoldingRegisters.mockImplementation(async (address: number) => {
+      const values = new Map<number, number>([
+        [Register.MasterSensorTemperature, 215],
+        [Register.OutdoorTemperature, 100],
+        [Register.PanelTemperature, 203],
+        [Register.ActualHumidity, 48],
+        [Register.InletFanControl, 150],
+        [Register.DHWTopTankTemperature, 521],
+      ]);
+      if (address === Register.CurrentTime) {
+        return registerResult([0x1e2d, 0x0e10, 0x0708, 0x1a00]);
+      }
+      if (!values.has(address)) {
+        throw illegalAddress;
+      }
+      return registerResult([values.get(address)!]);
+    });
+
+    await expect(modbus.fetchReadings()).resolves.toMatchObject({
+      roomTemperature: 21.5,
+      actualHumidity: 48,
+      inletFanControl: null,
+      inletFilterReplacementInterval: null,
+      inletFilterElapsedDays: null,
+      outletFilterReplacementInterval: null,
+      outletFilterElapsedDays: null,
+      dhwTankTopTemperature: 52.1,
+    });
+    expect(client.close).not.toHaveBeenCalled();
+  });
+
+  it('rethrows an optional register failure that drops the connection', async () => {
+    const modbus = await createModbus();
+    const timedOut = modbusSerialError('TransactionTimedOutError', 'Timed out', { errno: 'ETIMEDOUT' });
+    client.readHoldingRegisters.mockImplementation(async (address: number) => {
+      if (address === Register.InletFanControl) {
+        throw timedOut;
+      }
+      return registerResult([100]);
+    });
+
+    await expect(modbus.fetchReadings()).rejects.toBe(timedOut);
+    expect(client.close).toHaveBeenCalledOnce();
+    modbus.close();
+  });
+
+  it('reports an unreadable system working mode as unavailable', async () => {
+    const modbus = await createModbus();
+    const values = new Map<number, number>([
+      [Register.Pause, PauseOption.Disabled],
+      [Register.FanSpeed, 60],
+      [Register.RoomTemperatureSetPoint, 225],
+      [Register.DHWTemperatureSetPoint, 500],
+      [Register.VentilationMode, VentilationMode.Auto],
+      [Register.OperationMode, OperationMode.Heating],
+    ]);
+    client.readHoldingRegisters.mockImplementation(async (address: number) => {
+      if (address === Register.SystemWorkingMode) {
+        throw modbusSerialError('Error', 'Modbus exception 2: Illegal data address', { modbusCode: 2 });
+      }
+      return registerResult([values.get(address)!]);
+    });
+
+    await expect(modbus.fetchSettings()).resolves.toMatchObject({
+      systemWorkingMode: null,
+      fanSpeed: 60,
+      roomTemperatureSetPoint: 22.5,
     });
   });
 
@@ -472,5 +550,15 @@ describe('CTS700Modbus writes', () => {
 
     await expect(first).rejects.toThrow('write failed');
     await expect(second).resolves.toBe(PauseOption.DHW);
+  });
+});
+
+describe('describeError', () => {
+  it('reads a reason from errors, modbus-serial error objects, and other values', () => {
+    expect(describeError(new Error('socket failure'))).toBe('socket failure');
+    expect(describeError(modbusSerialError('TransactionTimedOutError', 'Timed out', { errno: 'ETIMEDOUT' }))).toBe('Timed out');
+    expect(describeError({ errno: 'ECONNRESET' })).toBe('ECONNRESET');
+    expect(describeError('plain failure')).toBe('plain failure');
+    expect(describeError(undefined)).toBe('undefined');
   });
 });

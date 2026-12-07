@@ -132,7 +132,8 @@ export interface Metadata {
 // Settings of Nilan system
 export interface Settings {
 	// Coarse controller working state. Auto does not distinguish schedule control from a temporary user override.
-	systemWorkingMode: SystemWorkingMode;
+	// Null when the controller rejects the register or reports an unknown value.
+	systemWorkingMode: SystemWorkingMode | null;
     // Paused tells if operation is currently paused
 	paused: PauseOption;
 	// User fan-speed register after decoding (0-100%; explicit writes are limited to 20-100%).
@@ -157,8 +158,9 @@ export interface Readings {
 	panelTemperature: number;
 	// Actual humidity of air (0-100%)
 	actualHumidity: number;
-	// Current inlet-fan control output (0-100%).
-	inletFanControl: number;
+	// Current inlet-fan control output (0-100%). Null when the controller rejects the register or reports an
+	// out-of-range value.
+	inletFanControl: number | null;
 	// Software filter replacement intervals and elapsed times in days.
 	inletFilterReplacementInterval: number | null;
 	inletFilterElapsedDays: number | null;

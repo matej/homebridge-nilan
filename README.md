@@ -20,7 +20,7 @@ TCP; no cloud service is required.
 | --- | --- |
 | Nilan controller | Compact P with the older, non-touchscreen CTS 700 panel |
 | Homebridge | 1.8 or 2.x |
-| Node.js | 22.10 or newer in the 22.x or 24.x release lines |
+| Node.js | 22.10 or newer in the 22.x, 24.x or 26.x release lines |
 | Connection | Modbus TCP, port 502 |
 
 The newer CTS 700 touchscreen panel uses a different protocol and is **not
@@ -144,6 +144,11 @@ when the controller time advanced by no more than 15 minutes and the complete
 active schedule record and user targets are unchanged. Expired, malformed, or
 ambiguous state is discarded in favor of the active schedule.
 
+Known limitation: the plugin polls every 10 seconds, so it cannot always tell
+whether a temperature change made within a few seconds of a schedule transition
+came before or after it. In that case HomeKit may show the new schedule value
+instead of the override until the next schedule entry or the next change.
+
 HomeKit fan speed reports the controller's effective inlet-fan output rather
 than attempting to infer whether the schedule or user register selected it.
 Consequently, humidity control, cooling, balancing, and other automatic
@@ -152,7 +157,9 @@ HomeKit. A HomeKit speed change writes the user target once; a different
 read-back value never causes a retry. Turning the fan off uses the CTS 700
 ventilation-pause control and preserves the configured user target. The
 controller accepts running targets from 20% through 100%; HomeKit requests from
-1% through 19% are normalized to 20%, while 0% pauses ventilation.
+1% through 19% are normalized to 20%, while 0% pauses ventilation. If the
+controller does not report its inlet-fan output, HomeKit shows the user fan
+target instead and the plugin logs a warning once.
 
 ## Troubleshooting
 
@@ -166,7 +173,7 @@ controller accepts running targets from 20% through 100%; HomeKit requests from
 
 ## Developer Notes
 
-Use Node.js 22 or 24. The repository's `.nvmrc` selects Node.js 22.
+Use Node.js 22, 24 or 26. The repository's `.nvmrc` selects Node.js 22.
 
 ```sh
 nvm use

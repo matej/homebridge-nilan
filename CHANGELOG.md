@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Node.js 26 is supported and tested alongside Node.js 22 and 24.
+- Repeated connection and polling failures are logged once per outage, with the
+  recovery logged when updates resume.
+- Releases fail unless the GitHub pre-release setting matches the version, so a
+  beta cannot be published with the npm `latest` tag.
+
+### Fixed
+
+- Registers first read in 2.0 (inlet-fan output, system working mode, and filter
+  counters) no longer stop all HomeKit updates when a controller rejects them or
+  reports an unexpected value. Fan speed falls back to the user target, and
+  temperatures fall back to user targets when the working mode is unavailable.
+- Modbus timeouts and closed connections are logged and reported to HomeKit with
+  their reason instead of an empty message.
+- A configured device that is missing its name no longer removes its cached
+  accessory and the HomeKit rooms, scenes, and automations attached to it.
+- Shutting down before the first complete poll after a restart no longer
+  discards a recent temperature-override checkpoint.
+- The release package check now requires every compiled module and the
+  changelog.
+
 ## 2.0.0-beta.2
 
 ### Fixed

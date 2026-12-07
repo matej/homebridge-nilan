@@ -38,8 +38,10 @@ jobs:
       - name: Validate release metadata
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
           node -e "const packageJson = require('./package.json'); const expected = 'v' + packageJson.version; if (process.env.RELEASE_TAG !== expected) { throw new Error('Release tag ' + process.env.RELEASE_TAG + ' must match package version ' + expected); }"
+          node -e "const version = require('./package.json').version; const prereleaseVersion = version.includes('-'); const prereleaseRelease = process.env.RELEASE_PRERELEASE === 'true'; if (prereleaseVersion !== prereleaseRelease) { throw new Error('Version ' + version + (prereleaseVersion ? ' must be published as a GitHub pre-release (npm tag next)' : ' must not be published as a GitHub pre-release (npm tag latest)')); }"
           git merge-base --is-ancestor HEAD origin/master
           node -e "const [major, minor, patch] = process.argv[1].split('.').map(Number); if (major < 11 || (major === 11 && (minor < 5 || (minor === 5 && patch < 1)))) { throw new Error('npm 11.5.1 or newer is required for trusted publishing'); }" "$(npm --version)"
 

@@ -140,16 +140,28 @@ function createHarness(schedule = false, readingOverrides: Partial<Readings> = {
     writeVentilationPaused: vi.fn().mockResolvedValue(PauseOption.Disabled),
   };
   let didConnect: (() => void) | undefined;
+  let connectionFailed: ((error: unknown) => void) | undefined;
   const handler = new CompactPPlatformAccessory(
     platform as unknown as NilanHomebridgePlatform,
     accessory as unknown as PlatformAccessory,
-    (_host, callback) => {
+    (_host, callback, failed) => {
       didConnect = callback;
+      connectionFailed = failed;
       return modbus as unknown as CTS700Modbus;
     },
   );
 
-  return { accessory, Characteristic, didConnect: () => didConnect?.(), handler, informationService, modbus, platform, services };
+  return {
+    accessory,
+    Characteristic,
+    connectionFailed: (error: unknown) => connectionFailed?.(error),
+    didConnect: () => didConnect?.(),
+    handler,
+    informationService,
+    modbus,
+    platform,
+    services,
+  };
 }
 
 async function invokeSet(service: FakeService, characteristic: unknown, value: CharacteristicValue) {
@@ -569,6 +581,89 @@ describe('CompactPPlatformAccessory', () => {
 
     expect(modbus.fetchReadings).toHaveBeenCalledTimes(2);
     expect(services.get('compact-p-temperature')!.updates).toContainEqual([Characteristic.CurrentTemperature, 21]);
+  });
+
+  it('reports the user fan target and warns once while fan output is unavailable', async () => {
+    const { Characteristic, modbus, platform, services } = createHarness(false, { inletFanControl: null });
+    modbus.fetchSettings.mockResolvedValue({ ...await modbus.fetchSettings(), fanSpeed: 45 });
+
+    await vi.advanceTimersByTimeAsync(20000);
+
+    expect(services.get('compact-p-fan')!.updates).toContainEqual([Characteristic.RotationSpeed, 45]);
+    expect(platform.log.warn).toHaveBeenCalledOnce();
+    expect(platform.log.warn).toHaveBeenCalledWith('Inlet fan output is unavailable; reporting the user fan-speed target instead.');
+
+    modbus.fetchReadings.mockResolvedValue({ ...await modbus.fetchReadings(), inletFanControl: 52 });
+    await vi.advanceTimersByTimeAsync(10000);
+
+    expect(services.get('compact-p-fan')!.updates.at(-1)).toEqual([Characteristic.RotationSpeed, 52]);
+    expect(platform.log.info).toHaveBeenCalledWith('Inlet fan output is available again.');
+  });
+
+  it('uses user targets and warns once when the working mode is unavailable with a schedule enabled', async () => {
+    const { Characteristic, modbus, platform, services } = createHarness(true);
+    modbus.fetchSettings.mockResolvedValue({ ...await modbus.fetchSettings(), systemWorkingMode: null });
+
+    await vi.advanceTimersByTimeAsync(20000);
+
+    expect(modbus.fetchActiveWeekProgramForDateTime).not.toHaveBeenCalled();
+    expect(services.get('compact-p-temperature')!.updates).toContainEqual([Characteristic.TargetTemperature, 22]);
+    expect(platform.log.warn).toHaveBeenCalledOnce();
+    expect(platform.log.warn).toHaveBeenCalledWith(expect.stringContaining('System working mode is unavailable'));
+  });
+
+  it('logs a readable polling failure once per outage and reports recovery', async () => {
+    const { modbus, platform } = createHarness();
+    const timedOut = { name: 'TransactionTimedOutError', message: 'Timed out', errno: 'ETIMEDOUT' };
+    modbus.fetchReadings.mockRejectedValueOnce(timedOut).mockRejectedValueOnce(timedOut);
+
+    await vi.advanceTimersByTimeAsync(20000);
+
+    expect(platform.log.error).toHaveBeenCalledOnce();
+    expect(platform.log.error).toHaveBeenCalledWith('Could not update readings and settings.', 'Timed out');
+    expect(platform.log.debug).toHaveBeenCalledWith('Could not update readings and settings.', 'Timed out');
+
+    await vi.advanceTimersByTimeAsync(10000);
+
+    expect(platform.log.info).toHaveBeenCalledWith('Readings and settings are updating again.');
+  });
+
+  it('warns once per connection outage and reports the reconnection', () => {
+    const { connectionFailed, didConnect, platform } = createHarness();
+
+    connectionFailed({ name: 'Error', message: 'connect ECONNREFUSED', errno: 'ECONNREFUSED' });
+    connectionFailed({ name: 'Error', message: 'connect ECONNREFUSED', errno: 'ECONNREFUSED' });
+
+    expect(platform.log.warn).toHaveBeenCalledOnce();
+    expect(platform.log.warn).toHaveBeenCalledWith('Could not connect to the CTS700 controller.', 'connect ECONNREFUSED');
+    expect(platform.log.debug).toHaveBeenCalledWith('Could not connect to the CTS700 controller.', 'connect ECONNREFUSED');
+
+    didConnect();
+
+    expect(platform.log.info).toHaveBeenCalledWith('Connected to the CTS700 controller.');
+  });
+
+  it('passes a readable error to HomeKit when a write fails with a modbus-serial error object', async () => {
+    const { Characteristic, modbus, services } = createHarness();
+    modbus.writeFanSpeed.mockRejectedValueOnce({ name: 'PortNotOpenError', message: 'Port Not Open', errno: 'ECONNREFUSED' });
+    const callback = vi.fn();
+
+    services.get('compact-p-fan')!.getCharacteristic(Characteristic.RotationSpeed).setHandler!(50, callback);
+
+    await vi.waitFor(() => expect(callback).toHaveBeenCalledWith(expect.any(Error)));
+    expect(callback.mock.calls[0][0].message).toBe('Port Not Open');
+  });
+
+  it('keeps a cached override snapshot when shutting down before a poll evaluated it', async () => {
+    const snapshot = { version: 1 };
+    const { accessory, handler, modbus, platform } = createHarness(true, {}, { targetResolverState: snapshot });
+    modbus.fetchSettings.mockRejectedValueOnce(new Error('temporary read failure'));
+
+    await vi.advanceTimersByTimeAsync(10000);
+    handler.shutdown();
+
+    expect(accessory.context.targetResolverState).toBe(snapshot);
+    expect(platform.api.updatePlatformAccessories).not.toHaveBeenCalled();
   });
 
   it('cleans up polling and Modbus state on shutdown', async () => {
