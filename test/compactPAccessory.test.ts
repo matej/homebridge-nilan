@@ -612,6 +612,41 @@ describe('CompactPPlatformAccessory', () => {
     expect(platform.log.warn).toHaveBeenCalledWith(expect.stringContaining('System working mode is unavailable'));
   });
 
+  it('keeps an override and its snapshot when one poll cannot read the working mode', async () => {
+    const { Characteristic, accessory, modbus, services } = createHarness(true);
+    const autoSettings = { ...await modbus.fetchSettings(), systemWorkingMode: SystemWorkingMode.Auto };
+    modbus.fetchSettings.mockResolvedValue(autoSettings);
+    modbus.fetchSettings.mockClear();
+    modbus.fetchActiveWeekProgramForDateTime.mockResolvedValue({
+      dhwTemperature: 48,
+      fanSpeed: 40,
+      flags: 0,
+      hour: 3,
+      minute: 0,
+      temperature: 20,
+      weekDay: 5,
+    });
+    await vi.advanceTimersByTimeAsync(10000);
+    await invokeSet(services.get('compact-p-temperature')!, Characteristic.TargetTemperature, 23);
+    const userSettings = { ...autoSettings, roomTemperatureSetPoint: 23 };
+    modbus.fetchSettings.mockResolvedValue(userSettings);
+    await vi.advanceTimersByTimeAsync(10000);
+    const snapshot = accessory.context.targetResolverState;
+    expect(snapshot).toBeDefined();
+
+    modbus.fetchSettings.mockResolvedValue({ ...userSettings, systemWorkingMode: null });
+    await vi.advanceTimersByTimeAsync(10000);
+
+    expect(services.get('compact-p-temperature')!.updates.at(-1)).toEqual([Characteristic.TargetTemperature, 23]);
+    expect(accessory.context.targetResolverState).toBeDefined();
+
+    modbus.fetchSettings.mockResolvedValue(userSettings);
+    await vi.advanceTimersByTimeAsync(10000);
+
+    expect(services.get('compact-p-temperature')!.updates.at(-1)).toEqual([Characteristic.TargetTemperature, 23]);
+    expect(accessory.context.targetResolverState).toBeDefined();
+  });
+
   it('logs a readable polling failure once per outage and reports recovery', async () => {
     const { modbus, platform } = createHarness();
     const timedOut = { name: 'TransactionTimedOutError', message: 'Timed out', errno: 'ETIMEDOUT' };
