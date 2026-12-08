@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.0-beta.4
 
 ### Fixed
 
@@ -10,6 +10,12 @@
 - A temperature-override checkpoint is restored after a restart when the active
   week-program entry has a hot-water target above 60 °C. The panel allows up to
   65 °C there. Checkpoints that could never be restored are no longer saved.
+
+### Security
+
+- The development dependency `nodemon` now uses a patched `minimatch`
+  (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4). The published package is not
+  affected, because `minimatch` is not a runtime dependency.
 
 ## 2.0.0-beta.3
 
