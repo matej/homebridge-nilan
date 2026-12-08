@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A poll that cannot read the system working mode no longer forgets a known
+  temperature override and its checkpoint. HomeKit shows the user targets for
+  that poll, and the override continues once the controller reports Auto again.
+- A temperature-override checkpoint is restored after a restart when the active
+  week-program entry has a hot-water target above 60 °C. The panel allows up to
+  65 °C there. Checkpoints that could never be restored are no longer saved.
+
 ## 2.0.0-beta.3
 
 ### Changed

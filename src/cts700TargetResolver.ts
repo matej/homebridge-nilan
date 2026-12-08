@@ -46,13 +46,15 @@ export class CTS700TargetResolver {
       return undefined;
     }
 
-    return {
+    const snapshot: CTS700TargetResolverSnapshot = {
       version: SNAPSHOT_VERSION,
       savedAt: { ...savedAt },
       schedule: { ...this.previousSchedule },
       userTargets: { ...this.previousUserTargets },
       userOverrides: { ...this.userOverrides },
     };
+    // A snapshot that restoreSnapshot would reject could only be discarded as malformed after a restart.
+    return this.isSnapshot(snapshot) ? snapshot : undefined;
   }
 
   public restoreSnapshot(
@@ -182,7 +184,8 @@ export class CTS700TargetResolver {
       this.isIntegerInRange(schedule.hour, 0, 23) &&
       this.isIntegerInRange(schedule.minute, 0, 59) &&
       typeof schedule.temperature === 'number' && schedule.temperature >= 5 && schedule.temperature <= 50 &&
-      typeof schedule.dhwTemperature === 'number' && schedule.dhwTemperature >= 10 && schedule.dhwTemperature <= 60 &&
+      // A week-program entry takes 10 to 65 °C hot water, like the user register.
+      typeof schedule.dhwTemperature === 'number' && schedule.dhwTemperature >= 10 && schedule.dhwTemperature <= 65 &&
       this.isIntegerInRange(schedule.flags, -128, 255) &&
       this.isIntegerInRange(schedule.fanSpeed, 0, 100);
   }

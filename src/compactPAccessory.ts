@@ -6,6 +6,7 @@ import { CTS700Modbus, describeError } from './cts700Modbus';
 import {
   CTS700TargetResolver,
   CTS700TargetResolverSnapshot,
+  ResolvedTargets,
   UserTargets,
   UserTarget,
 } from './cts700TargetResolver';
@@ -371,7 +372,7 @@ export class CompactPPlatformAccessory {
         'System working mode is available again.',
       );
       const shouldReadSchedule = scheduleEnabled && settings.systemWorkingMode === SystemWorkingMode.Auto;
-      let displayedTargets;
+      let displayedTargets: ResolvedTargets;
       if (shouldReadSchedule) {
         // The schedule only has minute precision, so reuse the active record within the same controller minute.
         const normalizedDateTime = { ...readings.currentDateTime, second: 0 };
@@ -397,6 +398,10 @@ export class CompactPPlatformAccessory {
           this.processedSchedule,
         );
         this.platform.log.debug('Resolved automatic targets:', displayedTargets);
+      } else if (scheduleEnabled && settings.systemWorkingMode === null) {
+        // An unreadable mode is not a confirmed change: show the user registers for this poll,
+        // but keep the overrides and any cached snapshot for the next poll in Auto.
+        displayedTargets = { ...userTargets, sources: { roomTemperature: 'user', dhwTemperature: 'user' } };
       } else {
         this.resolverRestoreAttempted = true;
         displayedTargets = this.targetResolver.useUserTargets(userTargets);

@@ -137,6 +137,37 @@ describe('CTS700TargetResolver', () => {
     )).toBe(false);
   });
 
+  it('restores a week-program hot-water target up to 65 °C', () => {
+    const hot = { ...sundayNight, dhwTemperature: 65 };
+    const original = new CTS700TargetResolver();
+    original.resolveAutomaticTargets(userTargets, hot);
+    original.markUserOverride('roomTemperature', 23);
+    const snapshot = original.createSnapshot(controllerTime);
+    expect(snapshot).toBeDefined();
+
+    const restored = new CTS700TargetResolver();
+    expect(restored.restoreSnapshot(JSON.parse(JSON.stringify(snapshot)), controllerTime, hot, userTargets)).toBe(true);
+    expect(restored.resolveAutomaticTargets(userTargets, hot)).toMatchObject({
+      roomTemperature: 23,
+      dhwTemperature: 65,
+      sources: { roomTemperature: 'user', dhwTemperature: 'schedule' },
+    });
+  });
+
+  it.each([
+    [{ ...sundayNight, dhwTemperature: 70 }, userTargets],
+    [{ ...sundayNight, fanSpeed: 120 }, userTargets],
+    [{ ...sundayNight, temperature: 55 }, userTargets],
+    [{ ...sundayNight, hour: 24 }, userTargets],
+    [sundayNight, { roomTemperature: 23, dhwTemperature: 70 }],
+  ])('does not create a snapshot that could not be restored (%o, %o)', (schedule, targets) => {
+    const resolver = new CTS700TargetResolver();
+    resolver.resolveAutomaticTargets(targets, schedule);
+    resolver.markUserOverride('roomTemperature', 23);
+
+    expect(resolver.createSnapshot(controllerTime)).toBeUndefined();
+  });
+
   it('rejects snapshots when controller time moves backwards or is not a real calendar date', () => {
     const original = new CTS700TargetResolver();
     original.resolveAutomaticTargets(userTargets, sundayNight);
